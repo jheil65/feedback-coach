@@ -21,6 +21,9 @@
   .decide { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 10px; }
   .count { display: inline-block; min-width: 24px; text-align: center; padding: 1px 8px; border-radius: 99px; background: var(--bad-bg); color: var(--bad); font-weight: 700; font-size: .85rem; }
   .count.zero { background: var(--ok-bg); color: var(--ok); }
+  .signals { background: #fbf8f2; border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin: 8px 0; }
+  .signals ul { margin: 6px 0 0; padding-left: 20px; }
+  .signals li { margin-bottom: 4px; font-size: .92rem; }
   .codes { columns: 3 160px; font-family: ui-monospace, Menlo, monospace; font-size: .95rem; }
   details { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: #fff; }
   summary { cursor: pointer; font-weight: 600; }
@@ -120,6 +123,13 @@ $("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") signIn(); })
 $("signOut").onclick = () => { try { sessionStorage.removeItem("gla_t"); } catch (e) {} location.reload(); };
 
 // ---------- review queue ----------
+function signalsBox(list, reviewed, id) {
+  if (!list || !list.length) return "";
+  return `<div class="signals"><strong>Worth a closer look: possible heavy AI assistance</strong>
+    <div class="small">Patterns in this document, not proof. Writing quality is never counted. Only you see this, and the learner's result did not change.</div>
+    <ul>${list.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+    ${reviewed ? `<div class="small">You marked this as reviewed.</div>` : `<div class="row"><button class="secondary" data-reviewed="${id}" style="padding:8px 12px">Mark as reviewed</button><span class="small" data-rv="${id}">Use this after you have talked with the learner or checked the work.</span></div>`}</div>`;
+}
 function decideBox(id) {
   return `<div class="row"><input type="text" data-note="${id}" maxlength="1000" placeholder="Note to the learner (optional for approve, helpful for revise)">
     <button data-approve="${id}">Approve</button><button class="secondary" data-revise="${id}">Ask to revise</button></div><div data-out="${id}"></div>`;
@@ -135,11 +145,20 @@ async function decide(id, decision, scope, after) {
     if (after) after();
   } catch (e) { if (out) out.innerHTML = `<div class="error">${esc(e.message)}</div>`; }
 }
+async function markReviewed(id, scope, after) {
+  const note = scope.querySelector(`[data-rv="${id}"]`);
+  try {
+    await tapi("/api/teacher/decision", { method: "POST", body: { id, decision: "reviewed" } });
+    if (note) note.textContent = "Marked as reviewed. It will leave your list.";
+    if (after) after();
+  } catch (e) { if (note) note.textContent = e.message; }
+}
 function wireDecisions(scope, after) {
   scope.addEventListener("click", (e) => {
-    const a = e.target.closest("[data-approve]"), r = e.target.closest("[data-revise]");
+    const a = e.target.closest("[data-approve]"), r = e.target.closest("[data-revise]"), v = e.target.closest("[data-reviewed]");
     if (a) decide(+a.dataset.approve, "approve", scope, after);
     else if (r) decide(+r.dataset.revise, "revise", scope, after);
+    else if (v) markReviewed(+v.dataset.reviewed, scope, after);
   });
 }
 async function loadQueue() {
@@ -159,12 +178,18 @@ async function loadQueue() {
       <strong class="mono">${esc(a.code)}</strong> · Module ${a.module} · ${PATH_LABEL[a.path] || esc(a.path)} · ${esc(when(a.created_at))}
       <div class="flag">⚑ ${esc(String(a.review_type).replace("_", " "))}. ${esc(a.review_note_for_teacher)}</div>
       <p class="small" style="margin:6px 0 0"><a href="#" data-l="${esc(a.code)}">Open this learner's history</a></p></div>`).join("");
+    const look = (d.closer_look || []).map((a) => `<div class="qrow">
+      <strong class="mono">${esc(a.code)}</strong> · Module ${a.module} · ${PATH_LABEL[a.path] || esc(a.path)} · <strong>${a.total}/10</strong>
+      ${a.status === "complete" ? `<span class="pill ok">Passed</span>` : `<span class="pill rev">Not passed</span>`} · ${esc(when(a.created_at))}
+      ${signalsBox(a.authorship_signals, false, a.id)}
+      <p class="small" style="margin:6px 0 0"><a href="#" data-l="${esc(a.code)}">Open this learner's history and submitted text</a></p></div>`).join("");
     const stuck = d.stuck.map((a) => `<div class="qrow">
       <strong class="mono">${esc(a.code)}</strong> · Module ${a.module} · ${a.attempts} checks · best ${a.best ?? "–"}/10 · last ${esc(when(a.last))}
       <p class="small" style="margin:6px 0 0"><a href="#" data-l="${esc(a.code)}">Open this learner's history</a>. A short personal message often helps here.</p></div>`).join("");
     box.innerHTML = `
       ${head("Review requests", d.requests.length)}${reqs || `<p class="small">No requests waiting.</p>`}
       ${head("Flagged by the coach", d.flagged.length)}${flags || `<p class="small">Nothing flagged.</p>`}
+      ${head("Worth a closer look (possible heavy AI assistance)", (d.closer_look || []).length)}${look || `<p class="small">Nothing to look at.</p>`}
       ${head("Stuck learners (3 or more checks, not passed yet)", d.stuck.length)}${stuck || `<p class="small">No one is stuck.</p>`}`;
   } catch (e) { box.innerHTML = `<div class="error">${esc(e.message)}</div>`; }
 }
@@ -180,6 +205,7 @@ async function checkReceipt() {
     out.innerHTML = d.valid
       ? `<div class="callout ok"><strong>Valid receipt.</strong> <span class="mono">${esc(d.code)}</span> · Module ${d.module} · ${PATH_LABEL[d.path] || esc(d.path)} · ${d.total}/10${d.instructor_approved ? " (approved by you)" : ""} · ${new Date(d.created_at).toLocaleString()}
           <div class="small">${(d.completeness || []).map((x) => `${x.complete ? "✅" : "⬜"} ${esc(x.activity)}`).join(" · ")}</div>
+          ${(d.authorship_signals || []).length ? `<div class="small" style="margin-top:6px">⚑ ${d.authorship_signals.length} closer-look ${d.authorship_signals.length === 1 ? "note" : "notes"} on this check${d.signals_reviewed ? " (you marked it reviewed)" : ""}. Open the history to read ${d.authorship_signals.length === 1 ? "it" : "them"}.</div>` : ""}
           <p class="small" style="margin:6px 0 0"><a href="#" id="rcptOpen">Open this learner's history and submitted text</a></p></div>`
       : `<div class="callout bad"><strong>Not valid.</strong> ${esc(d.reason || "")}</div>`;
     const o = $("rcptOpen"); if (o) o.onclick = (e) => { e.preventDefault(); openLearner(d.code); };
@@ -307,6 +333,7 @@ async function openLearner(code) {
       ? `<p><strong>Completeness Check:</strong></p><table><tbody>${r.completeness.map((x) => `<tr><td>${x.complete ? "✅" : "⬜"} ${esc(x.activity)}</td><td class="small">${esc(x.note)}</td></tr>`).join("")}</tbody></table>` : "";
     return `<details${a.status === "review_requested" ? " open" : ""}><summary>Module ${a.module} · ${PATH_LABEL[a.path] || a.path} · ${new Date(a.created_at).toLocaleString()} · ${a.total}/10 ${statusPill(a)}</summary>
       ${flags}
+      ${signalsBox(r.authorship_signals, r.signals_reviewed, a.id)}
       ${a.receipt ? `<p><strong>Receipt:</strong> <span class="mono">${esc(a.receipt)}</span></p>` : ""}
       ${r.learner_note ? `<p><strong>Learner's note to you:</strong> ${esc(r.learner_note)}</p>` : ""}
       ${r.instructor_note ? `<p><strong>Your note to the learner:</strong> ${esc(r.instructor_note)}</p>` : ""}
