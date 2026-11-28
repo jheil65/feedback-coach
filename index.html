@@ -253,7 +253,7 @@ function renderResult(r, module, path) {
     badge = `<span class="badge rev">Keep going</span>`;
     banner = `<div class="callout warn">You are on your way. Make the changes below and check again before you begin the next module. Look how far you've come!</div>`;
   }
-  if (blanks.length && !r.passed) banner += `<div class="callout bad"><strong>Complete ${blanks.length === 1 ? "this unanswered box" : "these unanswered boxes"} to pass:</strong> ${blanks.map(esc).join("; ")}</div>`;
+  if (blanks.length && !r.passed) banner += `<div class="callout bad"><strong>${blanks.length === 1 ? "This box still needs your answer" : "These boxes still need your answers"}:</strong> ${blanks.map(esc).join("; ")}</div>`;
   if (r.instructor_note) banner += `<div class="callout ${r.passed ? "ok" : "warn"}"><strong>Note from your instructor:</strong> ${esc(r.instructor_note)}</div>`;
   const review = r.review_message ? `<div class="callout bad">${esc(r.review_message)}</div>` : "";
 
