@@ -125,8 +125,8 @@ $("signOut").onclick = () => { try { sessionStorage.removeItem("gla_t"); } catch
 // ---------- review queue ----------
 function signalsBox(list, reviewed, id) {
   if (!list || !list.length) return "";
-  return `<div class="signals"><strong>Worth a closer look: possible heavy AI assistance</strong>
-    <div class="small">Patterns in this document, not proof. Writing quality is never counted. Only you see this, and the learner's result did not change.</div>
+  return `<div class="signals"><strong>Worth a closer look: things that don't add up</strong>
+    <div class="small">Patterns in this document, such as possible heavy AI assistance or skipped steps. Not proof. Writing quality is never counted. Only you see this.</div>
     <ul>${list.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
     ${reviewed ? `<div class="small">You marked this as reviewed.</div>` : `<div class="row"><button class="secondary" data-reviewed="${id}" style="padding:8px 12px">Mark as reviewed</button><span class="small" data-rv="${id}">Use this after you have talked with the learner or checked the work.</span></div>`}</div>`;
 }
@@ -189,7 +189,7 @@ async function loadQueue() {
     box.innerHTML = `
       ${head("Review requests", d.requests.length)}${reqs || `<p class="small">No requests waiting.</p>`}
       ${head("Flagged by the coach", d.flagged.length)}${flags || `<p class="small">Nothing flagged.</p>`}
-      ${head("Worth a closer look (possible heavy AI assistance)", (d.closer_look || []).length)}${look || `<p class="small">Nothing to look at.</p>`}
+      ${head("Worth a closer look (things that don't add up)", (d.closer_look || []).length)}${look || `<p class="small">Nothing to look at.</p>`}
       ${head("Stuck learners (3 or more checks, not passed yet)", d.stuck.length)}${stuck || `<p class="small">No one is stuck.</p>`}`;
   } catch (e) { box.innerHTML = `<div class="error">${esc(e.message)}</div>`; }
 }
