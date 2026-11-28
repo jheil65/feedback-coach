@@ -259,6 +259,30 @@ async function openCohort(id) {
 }
 function openCohortSoon(id) { setTimeout(() => loadCohorts(), 50); }
 
+// A ready-to-send message built from the coach's revisions, for pasting into OpenLearning or email.
+const REQ = {};
+const PATH_PLAIN = { teacher: "Teacher", trainer: "Trainer", teammate: "Teammate" };
+function revisionRequest(a) {
+  const r = a.result || {};
+  const steps = r.revision_steps || [], blanks = r.blank_required_areas || [];
+  const lines = [
+    `Hello! Thank you for your work on Module ${a.module} (${PATH_PLAIN[a.path] || a.path} path).`,
+    "",
+    `Your practice score is ${a.total} out of 10, and the goal is 8 with every required box answered. Please make the ${steps.length === 1 ? "revision" : "revisions"} here, then check your work again in the Feedback Coach.`,
+  ];
+  if (blanks.length) lines.push("", `${blanks.length === 1 ? "Box" : "Boxes"} to complete: ${blanks.join("; ")}`);
+  if (steps.length) { lines.push(""); steps.forEach((t, i) => lines.push(`${i + 1}. ${t}`, "")); }
+  lines.push(steps.length ? "You have already done real work here, and these steps will get you to the goal. Message me if anything is unclear." : "Message me if anything is unclear.");
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+  const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand("copy"); } catch (e) {}
+  ta.remove(); return ok;
+}
+
 function statusPill(a) {
   const r = a.result || {};
   if (a.status === "complete") return `<span class="pill ok">${r.instructor_approved ? "Approved by you" : "Ready"}</span>`;
@@ -277,6 +301,8 @@ async function openLearner(code) {
       r.review_type && r.review_type !== "none" ? `Review: ${r.review_type.replace("_", " ")}. ${r.review_note_for_teacher || ""}` : "",
       ...(r.teacher_flags || []),
     ].filter(Boolean).map((f) => `<div class="flag">⚑ ${esc(f)}</div>`).join("");
+    const canCopy = a.status !== "complete" && ((r.revision_steps || []).length || (r.blank_required_areas || []).length);
+    if (canCopy) REQ[a.id] = revisionRequest(a);
     const comp = (r.completeness || []).length
       ? `<p><strong>Completeness Check:</strong></p><table><tbody>${r.completeness.map((x) => `<tr><td>${x.complete ? "✅" : "⬜"} ${esc(x.activity)}</td><td class="small">${esc(x.note)}</td></tr>`).join("")}</tbody></table>` : "";
     return `<details${a.status === "review_requested" ? " open" : ""}><summary>Module ${a.module} · ${PATH_LABEL[a.path] || a.path} · ${new Date(a.created_at).toLocaleString()} · ${a.total}/10 ${statusPill(a)}</summary>
@@ -293,6 +319,9 @@ async function openLearner(code) {
       ${(r.areas_for_growth || []).map((s) => `<p><strong>Quick fix:</strong> ${esc(s)}</p>`).join("")}
       ${(r.optional_next_step || r.stretch_goal) ? `<p><strong>Optional Next Step:</strong> ${esc(r.optional_next_step || r.stretch_goal)}</p>` : ""}
       ${a.submission_text ? `<details><summary>Submitted text</summary><pre class="sub">${esc(a.submission_text)}</pre></details>` : `<p class="small">Submitted text not saved (personal or confidential data was detected).</p>`}
+      ${canCopy ? `<div class="decide"><strong>Send a revision request yourself</strong><p class="small" style="margin:2px 0 0">Copies a short message with the coach's revisions, ready to paste into OpenLearning or email. Nothing is sent from here.</p>
+        <div class="row"><button class="secondary" data-copy="${a.id}">Copy revision request</button><span class="small" data-copied="${a.id}"></span></div>
+        <details><summary class="small" style="font-weight:400">Preview the message</summary><pre class="sub">${esc(REQ[a.id])}</pre></details></div>` : ""}
       ${a.status !== "complete" ? `<div class="decide"><strong>Your decision</strong><p class="small" style="margin:2px 0 0">Approve turns this check into a pass with a receipt, whatever the coach scored. Ask to revise sends your note to the learner.</p>${decideBox(a.id)}</div>`
         : r.instructor_approved ? `<div class="decide"><p class="small" style="margin:0">You approved this check. To undo, choose Ask to revise.</p>${decideBox(a.id)}</div>` : ""}
     </details>`;
@@ -302,6 +331,12 @@ async function openLearner(code) {
   card.scrollIntoView({ behavior: "smooth" });
 }
 wireDecisions($("learnerCard"), () => setTimeout(loadQueue, 300));
+$("learnerCard").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-copy]"); if (!b) return;
+  const id = b.dataset.copy, note = $("learnerCard").querySelector(`[data-copied="${id}"]`);
+  const ok = await copyText(REQ[id] || "");
+  if (note) note.textContent = ok ? "Copied. Paste it into your message." : "Could not copy. Open the preview and copy the text from there.";
+});
 
 if (KEY) signIn();
 </script>
