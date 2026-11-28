@@ -7,6 +7,27 @@
 <link rel="stylesheet" href="styles.css">
 <script src="config.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  .receipt { border: 2px solid var(--ok); border-radius: 12px; padding: 14px 16px; margin: 12px 0; background: #fff; }
+  .receipt h3 { margin: 0 0 6px; }
+  .receipt .rcode { font-size: 1.35rem; font-weight: 800; letter-spacing: 1px; }
+  .receipt dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 8px 0 10px; font-size: .95rem; }
+  .receipt dt { color: var(--muted); }
+  .receipt dd { margin: 0; font-weight: 600; }
+  ul.checklist { list-style: none; padding: 0; margin: 0; }
+  ul.checklist li { padding: 7px 0; border-top: 1px solid var(--line); }
+  ul.checklist li:first-child { border-top: 0; }
+  ul.checklist .mark { display: inline-block; width: 1.6em; }
+  .badge.near { background: #e8eff7; color: var(--brand); }
+  .choice { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: #fff; }
+  .choice textarea { min-height: 70px; margin: 8px 0; }
+  @media print {
+    body { background: #fff; }
+    header.top, #loginCard, #checkCard, #historyCard, .noprint, .footline { display: none !important; }
+    .card { border: 0; box-shadow: none; padding: 0; }
+    .wrap { max-width: none; padding: 0; }
+  }
+</style>
 </head>
 <body>
 <div class="wrap">
@@ -21,7 +42,7 @@
   <!-- Step 1: code -->
   <section class="card" id="loginCard">
     <h2>Welcome! Let's check your work.</h2>
-    <p>The Feedback Coach reads your Module Activities and shows you what to revise to reach <strong>8 out of 10</strong>. Check as many times as you need. This is practice, not your grade. Your instructor confirms your final score in OpenLearning.</p>
+    <p>The Feedback Coach reads your Module Activities and shows you what to revise to reach <strong>8 out of 10</strong>. Check your work, revise, and check again. When you reach the goal, you get a <strong>receipt</strong> to submit with your work in OpenLearning. Your instructor then reviews your work and confirms your result.</p>
     <label for="code">Your learner code</label>
     <input id="code" type="text" placeholder="Example: FG26A-K7M2QX" autocomplete="off" autocapitalize="characters">
     <div class="row" style="margin-top:12px">
@@ -75,7 +96,7 @@
     <div id="history"></div>
   </section>
 
-  <p class="small" style="text-align:center">Global Learning Access · Human Inquiry first, AI second, you decide.</p>
+  <p class="small footline" style="text-align:center">Global Learning Access · Human Inquiry first, AI second, you decide.</p>
 </div>
 
 <script>
@@ -206,48 +227,112 @@ $("checkBtn").onclick = async () => {
   } finally { $("checkBtn").disabled = false; show($("busy"), false); }
 };
 
+function fmtDate(iso) {
+  try { return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }); } catch (e) { return ""; }
+}
+
 function renderResult(r, module, path) {
   const card = $("resultCard");
+  const blanks = r.blank_required_areas || [];
+  const lane = r.lane || (r.passed ? "pass" : "revise");
   let badge, banner = "";
   if (r.status === "needs_review") {
     badge = `<span class="badge review">Please read first</span>`;
   } else if (r.passed) {
-    badge = `<span class="badge ok">Ready to submit</span>`;
-    banner = `<div class="callout ok"><strong>You did it!</strong> Your work meets the 8 out of 10 goal. Submit it in OpenLearning. Your instructor will confirm your final score.</div>`;
+    badge = `<span class="badge ok">${r.instructor_approved ? "Approved by your instructor" : "Ready to submit"}</span>`;
+    banner = r.instructor_approved
+      ? `<div class="callout ok"><strong>Your instructor reviewed this work and approved it.</strong> Save your receipt below and submit it with your activity in OpenLearning.</div>`
+      : `<div class="callout ok"><strong>You did it!</strong> Your work meets the 8 out of 10 goal and every activity is complete. Save your receipt below and submit it with your activity in OpenLearning.</div>`;
+  } else if (r.review_requested) {
+    badge = `<span class="badge near">With your instructor</span>`;
+    banner = `<div class="callout ok"><strong>Your request was sent.</strong> Your instructor will review this check. You can keep revising and checking while you wait.</div>`;
+  } else if (lane === "near") {
+    badge = `<span class="badge near">One point away</span>`;
+    banner = `<div class="callout warn"><strong>You are one point from the goal, and all your activities are complete.</strong> You have two choices: make the revision below and check again, or ask your instructor to review this check.</div>`;
   } else {
     badge = `<span class="badge rev">Keep going</span>`;
     banner = `<div class="callout warn">You are on your way. Make the changes below and check again before you begin the next module. Look how far you've come!</div>`;
   }
-  const blanks = r.blank_required_areas || [];
-  if (blanks.length > 1) banner += `<div class="callout bad"><strong>Complete these unanswered areas to pass:</strong> ${blanks.map(esc).join(", ")}</div>`;
+  if (blanks.length && !r.passed) banner += `<div class="callout bad"><strong>Complete ${blanks.length === 1 ? "this unanswered box" : "these unanswered boxes"} to pass:</strong> ${blanks.map(esc).join("; ")}</div>`;
+  if (r.instructor_note) banner += `<div class="callout ${r.passed ? "ok" : "warn"}"><strong>Note from your instructor:</strong> ${esc(r.instructor_note)}</div>`;
   const review = r.review_message ? `<div class="callout bad">${esc(r.review_message)}</div>` : "";
+
+  const meta = `Module ${module} · ${PATH_LABEL[path]}${r.attempt_no ? ` · Check #${r.attempt_no}` : ""}`;
+  const receipt = r.passed && r.receipt ? `
+    <div class="receipt">
+      <h3>Your pass receipt</h3>
+      <div class="rcode mono">${esc(r.receipt)}</div>
+      <dl>
+        <dt>Learner code</dt><dd class="mono">${esc(state.code || "")}</dd>
+        <dt>Module and path</dt><dd>Module ${module}: ${esc(MODULE_NAMES[module] || "")} · ${PATH_LABEL[path]}</dd>
+        <dt>Score</dt><dd>${r.total} / 10${r.instructor_approved ? " (approved by instructor)" : ""}</dd>
+        <dt>All activities complete</dt><dd>Yes</dd>
+        <dt>Date</dt><dd>${esc(fmtDate(r.created_at || new Date().toISOString()))}</dd>
+      </dl>
+      <div class="row noprint"><button type="button" id="printBtn">Save this page as a PDF</button>
+        <span class="small">In the print window, choose "Save as PDF". Submit it with your activity in OpenLearning.</span></div>
+    </div>` : "";
+
   const crit = (r.criteria || []).map((c) => {
     const pct = Math.round((c.score / c.max) * 100);
     const cls = c.score === c.max ? "full" : c.score === 0 ? "zero" : "";
-    return `<div class="crit"><div class="crit-head"><span>${c.number}. ${esc(c.name)}</span><span class="nowrap">${c.score} / ${c.max}</span></div>
+    return `<div class="crit"><div class="crit-head"><span>${esc(/^area/i.test(c.name) ? c.name : `Area ${c.number}: ${c.name}`)}</span><span class="nowrap">${c.score} / ${c.max}</span></div>
       <div class="bar ${cls}"><span style="width:${pct}%"></span></div><div class="small">${esc(c.reason)}</div></div>`;
   }).join("");
-  const list = (a) => (a || []).map((s) => `<p>${esc(s)}</p>`).join("");
+  const comp = (r.completeness || []).length
+    ? `<h3>Completeness Check</h3><ul class="checklist">${r.completeness.map((x) =>
+        `<li><span class="mark">${x.complete ? "✅" : "⬜"}</span><strong>${esc(x.activity)}:</strong> ${x.complete ? "Complete" : "Not complete yet"}${x.note ? `. ${esc(x.note)}` : ""}</li>`).join("")}</ul>` : "";
+  const list = (a) => (a || []).map((t) => `<p>${esc(t)}</p>`).join("");
   const strengths = r.strengths || (r.strength ? [r.strength] : []);
   const steps = (r.revision_steps || []).length
-    ? `<h3>Revisions needed to reach 8/10</h3><ol class="steps">${r.revision_steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : "";
+    ? `<h3>Revisions needed to reach 8/10</h3><ol class="steps">${r.revision_steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : "";
   const nextStep = r.optional_next_step || r.stretch_goal || "";
+  const ask = r.can_request_review && r.id ? `
+    <div class="choice noprint" id="askBox">
+      <strong>${lane === "near" ? "Ask your instructor to review this check" : lane === "blanks_only" ? "Did you already answer this? Ask your instructor to look" : "Feeling stuck? Ask your instructor to look"}</strong>
+      <p class="small" style="margin:4px 0 0">Your instructor will read your work and decide. This is a normal part of learning, and you can keep revising while you wait.</p>
+      <textarea id="askNote" maxlength="500" placeholder="Anything you want your instructor to know? (optional)"></textarea>
+      <div class="row"><button type="button" class="secondary" id="askBtn">Ask my instructor to review</button></div>
+      <div id="askErr" class="error hidden"></div>
+    </div>` : "";
+
   card.innerHTML = `
     <div class="score-hero">
       <div class="score-num">${r.criteria && r.criteria.length ? r.total : "–"}<span class="small"> / 10</span></div>
-      <div>${badge}<div class="small">Module ${module} · ${PATH_LABEL[path]}${r.attempt_no ? ` · Check #${r.attempt_no}` : ""}</div></div>
+      <div>${badge}<div class="small">${meta}</div></div>
     </div>
-    ${review}${banner}
+    ${review}${banner}${receipt}
+    ${crit ? `<h3>Your scores by area</h3>${crit}` : ""}
+    ${comp}
+    ${steps}
+    ${lane === "near" || lane === "blanks_only" ? ask : ""}
     ${r.overall_feedback ? `<h3>Overall Feedback</h3><p>${esc(r.overall_feedback)}</p>` : ""}
     ${strengths.length ? `<h3>Strengths</h3>${list(strengths)}` : ""}
-    ${(r.areas_for_growth || []).length ? `<h3>Areas for Growth</h3>${list(r.areas_for_growth)}` : ""}
-    ${steps}
+    ${(r.areas_for_growth || []).length ? `<h3>Quick fixes</h3>${list(r.areas_for_growth)}` : ""}
     ${nextStep ? `<h3>Optional Next Step</h3><p>${esc(nextStep)}</p>` : ""}
-    ${crit ? `<h3>Your scores</h3>${crit}` : ""}
+    ${lane !== "near" && lane !== "blanks_only" ? ask : ""}
     ${r.encouragement ? `<p><em>${esc(r.encouragement)}</em></p>` : ""}
-    <p class="small">These scores are a practice check from an AI coach. Your instructor confirms your final score.</p>`;
+    <p class="small">This check comes from an AI coach. Your instructor reviews your submitted work and confirms your result. If the coach is not working, or you think it misread your work, submit your activity in OpenLearning and ask your instructor to review it.</p>`;
   show(card, true);
+  const pb = $("printBtn"); if (pb) pb.onclick = () => window.print();
+  const ab = $("askBtn");
+  if (ab) ab.onclick = async () => {
+    show($("askErr"), false); ab.disabled = true;
+    try {
+      const d = await api("/api/request-review", { code: state.code, id: r.id, note: $("askNote").value });
+      renderResult({ ...r, ...d, attempt_no: r.attempt_no }, module, path);
+      loadHistory();
+    } catch (e) { $("askErr").textContent = e.message; show($("askErr"), true); ab.disabled = false; }
+  };
   card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function statusLabel(a) {
+  if (a.status === "complete") return a.instructor_approved ? "✅ Approved" : "✅ Ready";
+  if (a.status === "review_requested") return "With your instructor";
+  if (a.status === "needs_review") return "Please read";
+  if (a.status === "near") return "One point away";
+  return "Keep going";
 }
 
 async function loadHistory() {
@@ -259,8 +344,7 @@ async function loadHistory() {
     list.forEach((a) => (byMod[a.module] = byMod[a.module] || []).push(a));
     $("history").innerHTML = Object.keys(byMod).sort().map((m) => {
       const rows = byMod[m].map((a, i) => {
-        const st = a.status === "complete" ? "✅ Ready" : a.status === "needs_review" ? "Please read" : "Keep going";
-        return `<tr><td>#${i + 1}</td><td>${new Date(a.created_at).toLocaleString()}</td><td>${PATH_LABEL[a.path] || ""}</td><td>${a.criteria.length ? a.total + " / 10" : "–"}</td><td>${st}</td>
+        return `<tr><td>#${i + 1}</td><td>${new Date(a.created_at).toLocaleString()}</td><td>${PATH_LABEL[a.path] || ""}</td><td>${a.criteria.length ? a.total + " / 10" : "–"}</td><td>${statusLabel(a)}</td>
           <td><a href="#" data-id="${a.id}">View</a></td></tr>`;
       }).join("");
       return `<h3>Module ${m}: ${MODULE_NAMES[m]}</h3><div class="tablewrap"><table><thead><tr><th>Check</th><th>When</th><th>Path</th><th>Score</th><th>Result</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;

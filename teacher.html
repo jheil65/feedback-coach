@@ -14,6 +14,13 @@
   .pill.ok { background: var(--ok-bg); color: var(--ok); }
   .pill.rev { background: var(--warn-bg); color: var(--warn); }
   .pill.review { background: var(--bad-bg); color: var(--bad); }
+  .pill.near { background: #e8eff7; color: var(--brand); }
+  .qrow { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: #fff; }
+  .qrow .row { margin-top: 8px; }
+  .qrow input[type=text] { flex: 1 1 260px; }
+  .decide { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 10px; }
+  .count { display: inline-block; min-width: 24px; text-align: center; padding: 1px 8px; border-radius: 99px; background: var(--bad-bg); color: var(--bad); font-weight: 700; font-size: .85rem; }
+  .count.zero { background: var(--ok-bg); color: var(--ok); }
   .codes { columns: 3 160px; font-family: ui-monospace, Menlo, monospace; font-size: .95rem; }
   details { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: #fff; }
   summary { cursor: pointer; font-weight: 600; }
@@ -24,7 +31,7 @@
 <div class="wrap">
   <header class="top">
     <div class="logo">GLA</div>
-    <div><h1>Feedback Coach: Teacher View</h1><p>Cohorts, learner codes, and revision history</p></div>
+    <div><h1>Feedback Coach: Teacher View</h1><p>Review queue, cohorts, learner codes, and revision history</p></div>
   </header>
 
   <section class="card" id="authCard">
@@ -37,8 +44,21 @@
 
   <div id="app" class="hidden">
     <section class="card">
-      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Cohorts</h2>
-        <button class="secondary" id="signOut" style="padding:8px 12px">Sign out</button></div>
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Needs your review</h2>
+        <div class="row"><button class="secondary" id="refreshQ" style="padding:8px 12px">Refresh</button>
+        <button class="secondary" id="signOut" style="padding:8px 12px">Sign out</button></div></div>
+      <div id="queue" style="margin-top:10px"><p class="small">Loading...</p></div>
+    </section>
+
+    <section class="card">
+      <h2>Check a receipt</h2>
+      <p class="small">Type the receipt code from a learner's submission to confirm it is real and see which check it belongs to.</p>
+      <div class="row"><input id="rcpt" type="text" placeholder="GLA-128-K7M2Q" style="flex:1 1 220px;max-width:280px" autocapitalize="characters" autocomplete="off"><button class="secondary" id="rcptBtn">Check receipt</button></div>
+      <div id="rcptOut"></div>
+    </section>
+
+    <section class="card">
+      <h2 style="margin:0">Cohorts</h2>
       <div id="cohortList" style="margin-top:10px"></div>
     </section>
 
@@ -88,6 +108,7 @@ async function signIn() {
     await tapi("/api/teacher/login", { method: "POST", body: {} });
     try { sessionStorage.setItem("gla_t", KEY); } catch (e) {}
     show($("authCard"), false); show($("app"), true);
+    loadQueue();
     loadCohorts();
   } catch (e) {
     $("pwErr").textContent = e.message; show($("pwErr"), true);
@@ -97,6 +118,75 @@ async function signIn() {
 $("pwBtn").onclick = signIn;
 $("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") signIn(); });
 $("signOut").onclick = () => { try { sessionStorage.removeItem("gla_t"); } catch (e) {} location.reload(); };
+
+// ---------- review queue ----------
+function decideBox(id) {
+  return `<div class="row"><input type="text" data-note="${id}" maxlength="1000" placeholder="Note to the learner (optional for approve, helpful for revise)">
+    <button data-approve="${id}">Approve</button><button class="secondary" data-revise="${id}">Ask to revise</button></div><div data-out="${id}"></div>`;
+}
+async function decide(id, decision, scope, after) {
+  const note = (scope.querySelector(`[data-note="${id}"]`) || {}).value || "";
+  const out = scope.querySelector(`[data-out="${id}"]`);
+  try {
+    const d = await tapi("/api/teacher/decision", { method: "POST", body: { id, decision, note } });
+    if (out) out.innerHTML = decision === "approve"
+      ? `<p class="small">Approved. Receipt: <span class="mono">${esc(d.receipt)}</span>. The learner sees it under My progress.</p>`
+      : `<p class="small">Sent back with your note. The learner sees it under My progress.</p>`;
+    if (after) after();
+  } catch (e) { if (out) out.innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+function wireDecisions(scope, after) {
+  scope.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-approve]"), r = e.target.closest("[data-revise]");
+    if (a) decide(+a.dataset.approve, "approve", scope, after);
+    else if (r) decide(+r.dataset.revise, "revise", scope, after);
+  });
+}
+async function loadQueue() {
+  const box = $("queue");
+  try {
+    const d = await tapi("/api/teacher/queue");
+    const when = (t) => (t ? new Date(t).toLocaleString() : "");
+    const head = (label, n) => `<h3>${label} <span class="count ${n ? "" : "zero"}">${n}</span></h3>`;
+    const reqs = d.requests.map((a) => `<div class="qrow">
+      <strong class="mono">${esc(a.code)}</strong> · Module ${a.module} · ${PATH_LABEL[a.path] || esc(a.path)} · <strong>${a.total}/10</strong>
+      ${a.lane === "near" ? `<span class="pill near">One point away</span>` : a.lane === "blanks_only" ? `<span class="pill rev">Blank-box question</span>` : `<span class="pill rev">Stuck</span>`}
+      <div class="small">Requested ${esc(when(a.requested_at || a.created_at))}${a.blank_required_areas.length ? ` · Coach saw blank: ${a.blank_required_areas.map(esc).join("; ")}` : ""}</div>
+      ${a.learner_note ? `<p style="margin:6px 0 0"><em>Learner's note:</em> ${esc(a.learner_note)}</p>` : ""}
+      <p class="small" style="margin:6px 0 0"><a href="#" data-l="${esc(a.code)}">Open this learner's history and submitted text</a></p>
+      ${decideBox(a.id)}</div>`).join("");
+    const flags = d.flagged.map((a) => `<div class="qrow">
+      <strong class="mono">${esc(a.code)}</strong> · Module ${a.module} · ${PATH_LABEL[a.path] || esc(a.path)} · ${esc(when(a.created_at))}
+      <div class="flag">⚑ ${esc(String(a.review_type).replace("_", " "))}. ${esc(a.review_note_for_teacher)}</div>
+      <p class="small" style="margin:6px 0 0"><a href="#" data-l="${esc(a.code)}">Open this learner's history</a></p></div>`).join("");
+    const stuck = d.stuck.map((a) => `<div class="qrow">
+      <strong class="mono">${esc(a.code)}</strong> · Module ${a.module} · ${a.attempts} checks · best ${a.best ?? "–"}/10 · last ${esc(when(a.last))}
+      <p class="small" style="margin:6px 0 0"><a href="#" data-l="${esc(a.code)}">Open this learner's history</a>. A short personal message often helps here.</p></div>`).join("");
+    box.innerHTML = `
+      ${head("Review requests", d.requests.length)}${reqs || `<p class="small">No requests waiting.</p>`}
+      ${head("Flagged by the coach", d.flagged.length)}${flags || `<p class="small">Nothing flagged.</p>`}
+      ${head("Stuck learners (3 or more checks, not passed yet)", d.stuck.length)}${stuck || `<p class="small">No one is stuck.</p>`}`;
+  } catch (e) { box.innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+$("queue").addEventListener("click", (e) => { const a = e.target.closest("a[data-l]"); if (a) { e.preventDefault(); openLearner(a.dataset.l); } });
+wireDecisions($("queue"), () => setTimeout(loadQueue, 1500));
+$("refreshQ").onclick = loadQueue;
+
+// ---------- receipt lookup ----------
+async function checkReceipt() {
+  const out = $("rcptOut");
+  try {
+    const d = await tapi("/api/teacher/receipt?r=" + encodeURIComponent($("rcpt").value));
+    out.innerHTML = d.valid
+      ? `<div class="callout ok"><strong>Valid receipt.</strong> <span class="mono">${esc(d.code)}</span> · Module ${d.module} · ${PATH_LABEL[d.path] || esc(d.path)} · ${d.total}/10${d.instructor_approved ? " (approved by you)" : ""} · ${new Date(d.created_at).toLocaleString()}
+          <div class="small">${(d.completeness || []).map((x) => `${x.complete ? "✅" : "⬜"} ${esc(x.activity)}`).join(" · ")}</div>
+          <p class="small" style="margin:6px 0 0"><a href="#" id="rcptOpen">Open this learner's history and submitted text</a></p></div>`
+      : `<div class="callout bad"><strong>Not valid.</strong> ${esc(d.reason || "")}</div>`;
+    const o = $("rcptOpen"); if (o) o.onclick = (e) => { e.preventDefault(); openLearner(d.code); };
+  } catch (e) { out.innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+$("rcptBtn").onclick = checkReceipt;
+$("rcpt").addEventListener("keydown", (e) => { if (e.key === "Enter") checkReceipt(); });
 
 async function loadCohorts() {
   const d = await tapi("/api/teacher/cohorts");
@@ -128,8 +218,8 @@ $("createBtn").onclick = async () => {
 
 function pill(s) {
   if (!s) return `<span class="small">–</span>`;
-  const cls = s.completes > 0 ? "ok" : s.reviews > 0 ? "review" : "rev";
-  return `<span class="pill ${cls}" title="${s.attempts} checks">${s.best ?? "–"}/10</span><div class="small">${s.attempts}×</div>`;
+  const cls = s.completes > 0 ? "ok" : (s.requests > 0 || s.reviews > 0) ? "review" : s.nears > 0 ? "near" : "rev";
+  return `<span class="pill ${cls}" title="${s.attempts} checks">${s.best ?? "–"}/10</span><div class="small">${s.attempts}×${s.completes > 0 ? "" : s.requests > 0 ? " · asked" : ""}</div>`;
 }
 
 async function openCohort(id) {
@@ -139,7 +229,7 @@ async function openCohort(id) {
   const card = $("cohortCard");
   card.innerHTML = `
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(d.cohort.name)} <span class="small mono">${esc(d.cohort.id)}</span></h2></div>
-    <p class="small">Best score per module and number of checks. Green = reached 8/10 · Amber = still revising · Red = needs your review.</p>
+    <p class="small">Best score per module and number of checks. Green = passed (8 or more and complete, or approved by you) · Blue = one point away (7) · Amber = still revising · Red = needs your review or asked for it.</p>
     <div style="overflow-x:auto"><table class="grid"><thead><tr><th>Learner code</th>${[1,2,3,4,5,6].map((m) => `<th class="cell">M${m}</th>`).join("")}<th></th></tr></thead><tbody>${
       d.learners.map((l) => `<tr><td class="mono">${esc(l.code)}</td>${[1,2,3,4,5,6].map((m) => `<td class="cell">${pill(map[l.code + ":" + m])}</td>`).join("")}
         <td><a href="#" data-l="${esc(l.code)}">History</a></td></tr>`).join("")
@@ -169,32 +259,49 @@ async function openCohort(id) {
 }
 function openCohortSoon(id) { setTimeout(() => loadCohorts(), 50); }
 
+function statusPill(a) {
+  const r = a.result || {};
+  if (a.status === "complete") return `<span class="pill ok">${r.instructor_approved ? "Approved by you" : "Ready"}</span>`;
+  if (a.status === "review_requested") return `<span class="pill review">Asked for review</span>`;
+  if (a.status === "needs_review") return `<span class="pill review">Review</span>`;
+  if (a.status === "near") return `<span class="pill near">One point away</span>`;
+  return `<span class="pill rev">Revise</span>`;
+}
+
 async function openLearner(code) {
   const d = await tapi("/api/teacher/learner?code=" + encodeURIComponent(code));
   const card = $("learnerCard");
   const items = d.attempts.map((a, i) => {
     const r = a.result;
-    const st = a.status === "complete" ? `<span class="pill ok">Ready</span>` : a.status === "needs_review" ? `<span class="pill review">Review</span>` : `<span class="pill rev">Revise</span>`;
     const flags = [
       r.review_type && r.review_type !== "none" ? `Review: ${r.review_type.replace("_", " ")}. ${r.review_note_for_teacher || ""}` : "",
       ...(r.teacher_flags || []),
     ].filter(Boolean).map((f) => `<div class="flag">⚑ ${esc(f)}</div>`).join("");
-    return `<details><summary>Module ${a.module} · ${PATH_LABEL[a.path] || a.path} · ${new Date(a.created_at).toLocaleString()} · ${a.total}/10 ${st}</summary>
+    const comp = (r.completeness || []).length
+      ? `<p><strong>Completeness Check:</strong></p><table><tbody>${r.completeness.map((x) => `<tr><td>${x.complete ? "✅" : "⬜"} ${esc(x.activity)}</td><td class="small">${esc(x.note)}</td></tr>`).join("")}</tbody></table>` : "";
+    return `<details${a.status === "review_requested" ? " open" : ""}><summary>Module ${a.module} · ${PATH_LABEL[a.path] || a.path} · ${new Date(a.created_at).toLocaleString()} · ${a.total}/10 ${statusPill(a)}</summary>
       ${flags}
-      <table><tbody>${r.criteria.map((c) => `<tr><td>${c.number}. ${esc(c.name)}</td><td>${c.score}/${c.max}</td><td class="small">${esc(c.reason)}</td></tr>`).join("")}</tbody></table>
-      ${(r.blank_required_areas || []).length ? `<p class="flag">Blank required areas: ${r.blank_required_areas.map(esc).join(", ")}</p>` : ""}
+      ${a.receipt ? `<p><strong>Receipt:</strong> <span class="mono">${esc(a.receipt)}</span></p>` : ""}
+      ${r.learner_note ? `<p><strong>Learner's note to you:</strong> ${esc(r.learner_note)}</p>` : ""}
+      ${r.instructor_note ? `<p><strong>Your note to the learner:</strong> ${esc(r.instructor_note)}</p>` : ""}
+      <table><tbody>${r.criteria.map((c) => `<tr><td>${esc(c.name)}</td><td class="nowrap">${c.score}/${c.max}</td><td class="small">${esc(c.reason)}</td></tr>`).join("")}</tbody></table>
+      ${comp}
+      ${(r.blank_required_areas || []).length ? `<p class="flag">Blank required boxes: ${r.blank_required_areas.map(esc).join("; ")}</p>` : ""}
+      ${(r.revision_steps || []).length ? `<p><strong>Revisions needed to reach 8/10:</strong></p><ol class="steps">${r.revision_steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
       ${r.overall_feedback ? `<p><strong>Overall Feedback:</strong> ${esc(r.overall_feedback)}</p>` : ""}
       ${(r.strengths || (r.strength ? [r.strength] : [])).map((s) => `<p><strong>Strength:</strong> ${esc(s)}</p>`).join("")}
-      ${(r.areas_for_growth || []).map((s) => `<p><strong>Area for Growth:</strong> ${esc(s)}</p>`).join("")}
-      ${(r.revision_steps || []).length ? `<p><strong>Revisions needed to reach 8/10:</strong></p><ol class="steps">${r.revision_steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+      ${(r.areas_for_growth || []).map((s) => `<p><strong>Quick fix:</strong> ${esc(s)}</p>`).join("")}
       ${(r.optional_next_step || r.stretch_goal) ? `<p><strong>Optional Next Step:</strong> ${esc(r.optional_next_step || r.stretch_goal)}</p>` : ""}
       ${a.submission_text ? `<details><summary>Submitted text</summary><pre class="sub">${esc(a.submission_text)}</pre></details>` : `<p class="small">Submitted text not saved (personal or confidential data was detected).</p>`}
+      ${a.status !== "complete" ? `<div class="decide"><strong>Your decision</strong><p class="small" style="margin:2px 0 0">Approve turns this check into a pass with a receipt, whatever the coach scored. Ask to revise sends your note to the learner.</p>${decideBox(a.id)}</div>`
+        : r.instructor_approved ? `<div class="decide"><p class="small" style="margin:0">You approved this check. To undo, choose Ask to revise.</p>${decideBox(a.id)}</div>` : ""}
     </details>`;
   }).join("");
   card.innerHTML = `<h2>History for <span class="mono">${esc(code)}</span></h2>${items || `<p class="small">No checks yet.</p>`}`;
   show(card, true);
   card.scrollIntoView({ behavior: "smooth" });
 }
+wireDecisions($("learnerCard"), () => setTimeout(loadQueue, 300));
 
 if (KEY) signIn();
 </script>
