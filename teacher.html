@@ -169,10 +169,11 @@ async function loadQueue() {
     const head = (label, n) => `<h3>${label} <span class="count ${n ? "" : "zero"}">${n}</span></h3>`;
     const reqs = d.requests.map((a) => `<div class="qrow">
       <strong class="mono">${esc(a.code)}</strong> · Module ${a.module} · ${PATH_LABEL[a.path] || esc(a.path)} · <strong>${a.total}/10</strong>
-      ${a.lane === "near" ? `<span class="pill near">One point away</span>` : a.lane === "blanks_only" ? `<span class="pill rev">Blank-box question</span>` : `<span class="pill rev">Stuck</span>`}
-      <div class="small">Requested ${esc(when(a.requested_at || a.created_at))}${a.blank_required_areas.length ? ` · Coach saw blank: ${a.blank_required_areas.map(esc).join("; ")}` : ""}</div>
+      ${a.lane === "hold" ? `<span class="pill review">Pass on hold: short AI replies</span>` : a.lane === "near" ? `<span class="pill near">One point away</span>` : a.lane === "blanks_only" ? `<span class="pill rev">Blank-box question</span>` : `<span class="pill rev">Stuck</span>`}
+      <div class="small">${a.lane === "hold" ? "The coach held this pass for you. Checked" : "Requested"} ${esc(when(a.requested_at || a.created_at))}${a.blank_required_areas.length ? ` · Coach saw blank: ${a.blank_required_areas.map(esc).join("; ")}` : ""}</div>
       ${a.learner_note ? `<p style="margin:6px 0 0"><em>Learner's note:</em> ${esc(a.learner_note)}</p>` : ""}
-      <p class="small" style="margin:6px 0 0"><a href="#" data-l="${esc(a.code)}">Open this learner's history and submitted text</a></p>
+      ${a.lane === "hold" ? `<ul class="small" style="margin:6px 0 0">${(a.authorship_signals || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul><p class="small" style="margin:6px 0 0">Approve gives the learner their receipt. Ask to revise sends your note. The learner can also re-check with full replies, which clears this.</p>` : ""}
+      <p class="small" style="margin:6px 0 0"><a href="#" data-l="${esc(a.code)}">Open this learner's history and submitted text</a>${a.lane === "hold" ? " (Run a prompt and compare is there)" : ""}</p>
       ${decideBox(a.id)}</div>`).join("");
     const flags = d.flagged.map((a) => `<div class="qrow">
       <strong class="mono">${esc(a.code)}</strong> · Module ${a.module} · ${PATH_LABEL[a.path] || esc(a.path)} · ${esc(when(a.created_at))}
@@ -187,7 +188,7 @@ async function loadQueue() {
       <strong class="mono">${esc(a.code)}</strong> · Module ${a.module} · ${a.attempts} checks · best ${a.best ?? "–"}/10 · last ${esc(when(a.last))}
       <p class="small" style="margin:6px 0 0"><a href="#" data-l="${esc(a.code)}">Open this learner's history</a>. A short personal message often helps here.</p></div>`).join("");
     box.innerHTML = `
-      ${head("Review requests", d.requests.length)}${reqs || `<p class="small">No requests waiting.</p>`}
+      ${head("Waiting for your decision (review requests and held passes)", d.requests.length)}${reqs || `<p class="small">No requests waiting.</p>`}
       ${head("Flagged by the coach", d.flagged.length)}${flags || `<p class="small">Nothing flagged.</p>`}
       ${head("Worth a closer look (things that don't add up)", (d.closer_look || []).length)}${look || `<p class="small">Nothing to look at.</p>`}
       ${head("Stuck learners (3 or more checks, not passed yet)", d.stuck.length)}${stuck || `<p class="small">No one is stuck.</p>`}`;
@@ -341,6 +342,7 @@ function statusPill(a) {
   const r = a.result || {};
   if (a.status === "complete") return `<span class="pill ok">${r.instructor_approved ? "Approved by you" : "Ready"}</span>`;
   if (a.status === "review_requested") return `<span class="pill review">Asked for review</span>`;
+  if (a.status === "held") return `<span class="pill review">Pass on hold</span>`;
   if (a.status === "needs_review") return `<span class="pill review">Review</span>`;
   if (a.status === "near") return `<span class="pill near">One point away</span>`;
   return `<span class="pill rev">Revise</span>`;
@@ -359,7 +361,7 @@ async function openLearner(code) {
     if (canCopy) REQ[a.id] = revisionRequest(a);
     const comp = (r.completeness || []).length
       ? `<p><strong>Completeness Check:</strong></p><table><tbody>${r.completeness.map((x) => `<tr><td>${x.complete ? "✅" : "⬜"} ${esc(x.activity)}</td><td class="small">${esc(x.note)}</td></tr>`).join("")}</tbody></table>` : "";
-    return `<details${a.status === "review_requested" ? " open" : ""}><summary>Module ${a.module} · ${PATH_LABEL[a.path] || a.path} · ${new Date(a.created_at).toLocaleString()} · ${a.total}/10 ${statusPill(a)}</summary>
+    return `<details${a.status === "review_requested" || a.status === "held" ? " open" : ""}><summary>Module ${a.module} · ${PATH_LABEL[a.path] || a.path} · ${new Date(a.created_at).toLocaleString()} · ${a.total}/10 ${statusPill(a)}</summary>
       ${flags}
       ${signalsBox(r.authorship_signals, r.signals_reviewed, a.id)}
       ${a.receipt ? `<p><strong>Receipt:</strong> <span class="mono">${esc(a.receipt)}</span></p>` : ""}

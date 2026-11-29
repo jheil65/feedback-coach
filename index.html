@@ -243,6 +243,11 @@ function renderResult(r, module, path) {
     banner = r.instructor_approved
       ? `<div class="callout ok"><strong>Your instructor reviewed this work and approved it.</strong> Save your receipt below and submit it with your activity in OpenLearning.</div>`
       : `<div class="callout ok"><strong>You did it!</strong> Your work meets the 8 out of 10 goal and every activity is complete. Save your receipt below and submit it with your activity in OpenLearning.</div>`;
+  } else if (r.held || r.status === "held") {
+    badge = `<span class="badge near">With your instructor</span>`;
+    banner = `<div class="callout warn"><strong>Your score meets the goal. One thing needs a look before your receipt is ready.</strong> Some of the AI replies in your activity look shorter than the prompts called for. Each "Paste AI's response here" box needs the AI tool's full reply, copied and pasted without shortening or summarizing.
+      <br><br><strong>If you shortened or summarized a reply:</strong> run the prompt again, paste the full reply, and check again.
+      <br><strong>If you pasted exactly what your AI tool gave you:</strong> you do not need to do anything. Your instructor will review this check and may ask which AI tool you used.</div>`;
   } else if (r.review_requested) {
     badge = `<span class="badge near">With your instructor</span>`;
     banner = `<div class="callout ok"><strong>Your request was sent.</strong> Your instructor will review this check. You can keep revising and checking while you wait.</div>`;
@@ -329,7 +334,7 @@ function renderResult(r, module, path) {
 
 function statusLabel(a) {
   if (a.status === "complete") return a.instructor_approved ? "✅ Approved" : "✅ Ready";
-  if (a.status === "review_requested") return "With your instructor";
+  if (a.status === "review_requested" || a.status === "held") return "With your instructor";
   if (a.status === "needs_review") return "Please read";
   if (a.status === "near") return "One point away";
   return "Keep going";
