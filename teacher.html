@@ -309,6 +309,34 @@ async function copyText(text) {
   ta.remove(); return ok;
 }
 
+// ---------- optional: run a learner's prompt again and compare ----------
+const CMP = {};
+function compareView(id, boxes) {
+  CMP[id] = boxes;
+  if (!boxes.length) return `<p class="small">No AI prompt and reply boxes were found in this check.</p>`;
+  return boxes.map((b, i) => {
+    const run = b.run;
+    const ratio = run && b.words > 0 ? Math.round((run.words / b.words) * 10) / 10 : null;
+    const fresh = run ? `<p style="margin:6px 0 0">Fresh reply: <strong>${run.words} words</strong>${ratio ? ` (about ${ratio} times the learner's box)` : ""}${run.cut ? ". It stopped at the length limit, so a full reply is longer" : ""}.</p>
+        <details><summary class="small" style="font-weight:400">Show the fresh reply</summary><pre class="sub">${esc(run.text)}</pre></details>
+        <div class="row"><button class="secondary" data-cmpcopy="${id}:${i}" style="padding:8px 12px">Copy the fresh reply</button><span class="small" data-cmpcopied="${id}:${i}">Run with ${esc(run.model)}. AI tools answer at different lengths, so use this as a guide, not proof.</span></div>`
+      : b.standalone ? `<div class="row"><button class="secondary" data-cmprun="${id}:${i}" style="padding:8px 12px">Run this prompt</button><span class="small" data-cmpwait="${id}:${i}">Uses one AI call. It can take up to a minute.</span></div>`
+      : `<p class="small" style="margin:6px 0 0">This prompt builds on an earlier AI reply, so it can't be run by itself. The word count still tells you something.</p>`;
+    return `<div class="qrow"><strong>${esc(b.label)}</strong>
+      <div class="small">Learner's box: ${b.exact ? "" : "about "}${b.words} words${b.exact ? "" : " (estimate)"}${b.parts ? ` · the prompt asks for ${b.parts} ${b.parts === 1 ? "part" : "parts"}` : ""}</div>
+      <details><summary class="small" style="font-weight:400">Show the learner's prompt</summary><pre class="sub">${esc(b.prompt)}</pre></details>
+      ${fresh}</div>`;
+  }).join("");
+}
+async function compareCall(id, body, msgEl) {
+  const out = $("learnerCard").querySelector(`[data-cmpout="${id}"]`);
+  try {
+    const d = await tapi("/api/teacher/compare", { method: "POST", body: { id, ...body } });
+    if (out) out.innerHTML = compareView(id, d.boxes);
+    const top = $("learnerCard").querySelector(`[data-cmpmsg="${id}"]`); if (top) top.textContent = "";
+  } catch (e) { if (msgEl) msgEl.textContent = e.message; }
+}
+
 function statusPill(a) {
   const r = a.result || {};
   if (a.status === "complete") return `<span class="pill ok">${r.instructor_approved ? "Approved by you" : "Ready"}</span>`;
@@ -349,6 +377,10 @@ async function openLearner(code) {
       ${canCopy ? `<div class="decide"><strong>Send a revision request yourself</strong><p class="small" style="margin:2px 0 0">Copies a short message with the coach's revisions, ready to paste into OpenLearning or email. Nothing is sent from here.</p>
         <div class="row"><button class="secondary" data-copy="${a.id}">Copy revision request</button><span class="small" data-copied="${a.id}"></span></div>
         <details><summary class="small" style="font-weight:400">Preview the message</summary><pre class="sub">${esc(REQ[a.id])}</pre></details></div>` : ""}
+      ${a.submission_text ? `<div class="decide"><strong>Run a prompt and compare (optional)</strong>
+        <p class="small" style="margin:2px 0 0">Runs the learner's own prompt again, so you can compare a fresh AI reply with what they pasted. It only runs when you click, and nothing changes for the learner.</p>
+        ${r.compare && r.compare.boxes ? "" : `<div class="row"><button class="secondary" data-cmp="${a.id}">Find the AI prompts in this check</button><span class="small" data-cmpmsg="${a.id}">Uses one AI call. It can take up to a minute.</span></div>`}
+        <div data-cmpout="${a.id}">${r.compare && r.compare.boxes ? compareView(a.id, r.compare.boxes.map((b, i) => ({ ...b, run: (r.compare.runs || {})[i] || null }))) : ""}</div></div>` : ""}
       ${a.status !== "complete" ? `<div class="decide"><strong>Your decision</strong><p class="small" style="margin:2px 0 0">Approve turns this check into a pass with a receipt, whatever the coach scored. Ask to revise sends your note to the learner.</p>${decideBox(a.id)}</div>`
         : r.instructor_approved ? `<div class="decide"><p class="small" style="margin:0">You approved this check. To undo, choose Ask to revise.</p>${decideBox(a.id)}</div>` : ""}
     </details>`;
@@ -359,6 +391,25 @@ async function openLearner(code) {
 }
 wireDecisions($("learnerCard"), () => setTimeout(loadQueue, 300));
 $("learnerCard").addEventListener("click", async (e) => {
+  const c = e.target.closest("[data-cmp]"), run = e.target.closest("[data-cmprun]"), cc = e.target.closest("[data-cmpcopy]");
+  if (c) {
+    const id = +c.dataset.cmp, msg = $("learnerCard").querySelector(`[data-cmpmsg="${id}"]`);
+    c.disabled = true; if (msg) msg.textContent = "Reading the submission. This can take up to a minute...";
+    await compareCall(id, {}, msg); c.disabled = false; if (CMP[id]) c.closest(".row").remove();
+    return;
+  }
+  if (run) {
+    const [id, i] = run.dataset.cmprun.split(":").map(Number), msg = $("learnerCard").querySelector(`[data-cmpwait="${id}:${i}"]`);
+    run.disabled = true; if (msg) msg.textContent = "Running the prompt. This can take up to a minute...";
+    await compareCall(id, { run: i }, msg); run.disabled = false;
+    return;
+  }
+  if (cc) {
+    const [id, i] = cc.dataset.cmpcopy.split(":").map(Number), note = $("learnerCard").querySelector(`[data-cmpcopied="${id}:${i}"]`);
+    const ok = await copyText(((CMP[id] || [])[i] || {}).run ? CMP[id][i].run.text : "");
+    if (note) note.textContent = ok ? "Copied. Paste it into your message as the sample." : "Could not copy. Open the fresh reply and copy the text from there.";
+    return;
+  }
   const b = e.target.closest("[data-copy]"); if (!b) return;
   const id = b.dataset.copy, note = $("learnerCard").querySelector(`[data-copied="${id}"]`);
   const ok = await copyText(REQ[id] || "");
